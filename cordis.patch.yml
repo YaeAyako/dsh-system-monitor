@@ -1,0 +1,4 @@
+# dsh-system-monitor bundle patch: host hardware collector route + client monitor panel.
+- insert:
+    - id: dsh-system-monitor
+      name: dsh-system-monitor

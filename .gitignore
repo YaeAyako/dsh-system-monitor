@@ -1,0 +1,13 @@
+# Dependencies (this bundle has none, keep the repo clean if any are added later)
+node_modules/
+
+# Package / build artifacts
+*.tgz
+*.log
+.tmp/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

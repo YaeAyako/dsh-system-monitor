@@ -1,0 +1,41 @@
+{
+  "name": "dsh-system-monitor",
+  "version": "1.0.0",
+  "description": "Live system monitor for the DSH Web GUI: CPU per-core load, memory, GPU, network and disk with 30-second charts from local Windows performance counters.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-bundle",
+    "system-monitor",
+    "windows",
+    "performance"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js"
+  },
+  "type": "module",
+  "main": "index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web" }
+  },
+  "files": [
+    "index.js",
+    "collector.ps1",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": { "node": ">=22" }
+}

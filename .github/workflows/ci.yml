@@ -1,0 +1,26 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: Syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: JavaScript syntax
+        run: npm run check
+
+      - name: Manifest and locale JSON
+        run: |
+          node -e "for (const f of ['package.json', 'locale/zh.json', 'locale/en.json']) JSON.parse(require('node:fs').readFileSync(f, 'utf8')); console.log('JSON OK')"

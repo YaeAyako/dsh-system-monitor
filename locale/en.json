@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "System Monitor",
+    "description": "Live last-30-second CPU, memory, GPU, network and disk activity. Multiple GPUs and disks get their own cards, and every part can be filtered."
+  }
+}
