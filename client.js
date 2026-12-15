@@ -513,8 +513,6 @@ window.__ModuleLoader__.load({ id: 'dsh-system-monitor', factory: (() => {
       const plotW = Math.max(1, width - left - padX)
       const plotH = Math.max(1, innerH - padY * 2)
       const times = Array.isArray(props.times) ? props.times : null
-      const lastTs = times && times.length ? Number(times[times.length - 1]) : NaN
-      const endTs = Number.isFinite(lastTs) ? lastTs : 0
       const nodes = []
 
       if (width > 0) {
@@ -537,25 +535,38 @@ window.__ModuleLoader__.load({ id: 'dsh-system-monitor', factory: (() => {
           const s = series[si]
           const vals = Array.isArray(s.values) ? s.values.slice(-slots) : []
           if (vals.length === 0) continue
-          const start = slots - vals.length
-          const tsList = times && times.length >= vals.length ? times.slice(times.length - vals.length) : null
+          const n = vals.length
+          const tsList = times && times.length >= n ? times.slice(times.length - n) : null
+          // Spread the collected window edge-to-edge across the plot width. Mapping
+          // timestamps against an absolute 30s axis leaves a small gap on the left
+          // whenever the oldest retained sample is a little younger than 30s old.
+          let tFirst = NaN
+          let tLast = NaN
+          if (tsList && n > 1) {
+            tFirst = Number(tsList[0])
+            tLast = Number(tsList[n - 1])
+          }
+          const useTimes = Number.isFinite(tFirst) && Number.isFinite(tLast) && tLast > tFirst
           const pts = []
-          for (let i = 0; i < vals.length; i += 1) {
+          for (let i = 0; i < n; i += 1) {
             let v = Number(vals[i])
             if (!Number.isFinite(v)) v = 0
             v = Math.max(0, Math.min(max, v))
-            let x
-            if (tsList) {
+            let progress = n > 1 ? i / (n - 1) : 0
+            if (useTimes && n > 1) {
               const t = Number(tsList[i])
-              const age = Number.isFinite(t) ? Math.max(0, Math.min(WINDOW_MS, endTs - t)) : 0
-              x = left + plotW * (1 - age / WINDOW_MS)
-            } else {
-              x = left + plotW * ((start + i) / (slots - 1))
+              if (Number.isFinite(t)) progress = (t - tFirst) / (tLast - tFirst)
             }
+            const x = left + plotW * Math.max(0, Math.min(1, progress))
             const y = padY + plotH * (1 - v / max)
             pts.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100])
           }
-          if (pts.length === 1) pts.unshift([Math.max(left, pts[0][0] - 0.6), pts[0][1]])
+          if (pts.length === 1) {
+            // A single sample still spans the full width as a flat line.
+            const onlyY = pts[0][1]
+            pts[0] = [Math.round(left * 100) / 100, onlyY]
+            pts.push([Math.round((left + plotW) * 100) / 100, onlyY])
+          }
           let line = 'M' + pts[0][0] + ' ' + pts[0][1]
           for (let i = 1; i < pts.length; i += 1) line += ' L' + pts[i][0] + ' ' + pts[i][1]
           const bottom = Math.round((padY + plotH) * 100) / 100
