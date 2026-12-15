@@ -1,6 +1,6 @@
 {
   "name": "dsh-system-monitor",
-  "version": "1.0.0",
+  "version": "0.1.1",
   "description": "Live system monitor for the DSH Web GUI: CPU per-core load, memory, GPU, network and disk with 30-second charts from local Windows performance counters.",
   "keywords": [
     "deepseek-harness",
