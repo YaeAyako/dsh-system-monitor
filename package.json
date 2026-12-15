@@ -1,6 +1,6 @@
 {
   "name": "dsh-system-monitor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Live system monitor for the DSH Web GUI: CPU per-core load, memory, GPU, network and disk with 30-second charts from local Windows performance counters.",
   "keywords": [
     "deepseek-harness",
@@ -11,7 +11,7 @@
     "performance"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js"
+    "check": "node --check index.js && node --check client.js && node --check memory-temp-helper.cjs"
   },
   "type": "module",
   "main": "index.js",
@@ -30,6 +30,7 @@
   "files": [
     "index.js",
     "collector.ps1",
+    "memory-temp-helper.cjs",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
