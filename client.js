@@ -97,7 +97,9 @@ window.__ModuleLoader__.load({ id: 'dsh-system-monitor', factory: (() => {
       staleNote: '采集器暂时没有新数据，图表显示的是最后一次成功采样的结果。',
       updatedAt: '更新于',
       tempUnavailable: '该设备未提供温度传感器',
-      thermalNote: '系统热区传感器读数（内存条通常没有独立温度传感器）',
+      thermalNote: '系统热区传感器读数（整机 ACPI 热区，并非 CPU 封装温度）',
+      memTempNote: '各内存条 SPD Hub 温度的平均值（数据来自 Game++）',
+      memTempUnavailable: '未读取到内存 SPD Hub 温度（请确认 Game++ 正在运行）',
       chartAria: '最近 30 秒图表',
     }
 
@@ -166,7 +168,9 @@ window.__ModuleLoader__.load({ id: 'dsh-system-monitor', factory: (() => {
       staleNote: 'The collector has no fresh data yet; charts show the last successful samples.',
       updatedAt: 'Updated',
       tempUnavailable: 'This device exposes no temperature sensor',
-      thermalNote: 'System thermal-zone sensor reading (RAM sticks usually have no dedicated temperature sensor)',
+      thermalNote: 'System thermal-zone reading (ACPI zone, not a CPU package sensor)',
+      memTempNote: 'Average SPD Hub temperature of the memory modules (via Game++)',
+      memTempUnavailable: 'Memory SPD Hub temperature unavailable (make sure Game++ is running)',
       chartAria: 'last 30 seconds chart',
     }
 
@@ -781,7 +785,7 @@ window.__ModuleLoader__.load({ id: 'dsh-system-monitor', factory: (() => {
           spread: true,
           stats: [
             { value: fmtPct(mem.usedPct), label: t('memUsed') },
-            { value: fmtTemp(mem.tempC), label: t('temp'), title: mem.tempC == null ? t('tempUnavailable') : t('thermalNote') },
+            { value: fmtTemp(mem.tempC), label: t('temp'), title: mem.tempC == null ? t('memTempUnavailable') : t('memTempNote') },
           ],
         }),
         h(Chart, {

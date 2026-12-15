@@ -263,10 +263,154 @@ public static class SysMonDiskTemp {
 }
 '@
 
+# 通过 Game++ 自带的 32 位 HardwareAddon.node 读取内存条 SPD Hub Temperature。
+# 助手由 GamePP.exe 以 ELECTRON_RUN_AS_NODE=1 启动，通过 stdout 上报平均温度。
+$spdCode = @'
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+
+public static class SysMonSpdHub {
+  static readonly object sync = new object();
+  static Process proc = null;
+  static double latest = double.NaN;
+  static long latestTicks = 0;
+  static string lastError = "";
+  static long lastStartTicks = 0;
+  static string exePath = null;
+  static string helperPath = null;
+  static string addonPath = null;
+
+  public static void Configure(string exe, string helper, string addon) {
+    lock (sync) {
+      exePath = exe;
+      helperPath = helper;
+      addonPath = addon;
+    }
+  }
+
+  public static void Start() {
+    lock (sync) {
+      if (exePath == null || helperPath == null || addonPath == null) return;
+      if (proc != null) {
+        try { if (!proc.HasExited) return; } catch { }
+      }
+      long now = DateTime.UtcNow.Ticks;
+      if (lastStartTicks != 0 && now - lastStartTicks < TimeSpan.TicksPerSecond * 30) return;
+      lastStartTicks = now;
+      try {
+        ProcessStartInfo psi = new ProcessStartInfo();
+        psi.FileName = exePath;
+        psi.Arguments = "\"" + helperPath + "\"";
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.RedirectStandardInput = false;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.WorkingDirectory = Path.GetDirectoryName(helperPath);
+        psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
+        psi.EnvironmentVariables["SYSMON_GPP_ADDON"] = addonPath;
+        psi.EnvironmentVariables["SYSMON_GPP_PRODUCT"] = "GamePP";
+        psi.EnvironmentVariables["SYSMON_PARENT_PID"] = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+        Process p = new Process();
+        p.StartInfo = psi;
+        p.OutputDataReceived += new DataReceivedEventHandler(OnOutput);
+        p.ErrorDataReceived += new DataReceivedEventHandler(OnError);
+        p.EnableRaisingEvents = true;
+        Process started = p;
+        p.Exited += delegate(object s, EventArgs e) { OnExit(started); };
+        p.Start();
+        proc = p;
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        latest = double.NaN;
+        latestTicks = 0;
+        lastError = "";
+      } catch (Exception e) {
+        lastError = "start: " + e.Message;
+        proc = null;
+      }
+    }
+  }
+
+  static void OnOutput(object sender, DataReceivedEventArgs e) {
+    if (e.Data == null) return;
+    string line = e.Data.Trim();
+    if (line.Length == 0) return;
+    if (line.StartsWith("TEMP ")) {
+      double v;
+      if (double.TryParse(line.Substring(5).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0 && v < 130) {
+        lock (sync) {
+          latest = v;
+          latestTicks = DateTime.UtcNow.Ticks;
+          lastError = "";
+        }
+      }
+    } else if (line.StartsWith("ERROR ")) {
+      lock (sync) { lastError = line.Substring(6).Trim(); }
+    }
+  }
+
+  static void OnError(object sender, DataReceivedEventArgs e) {
+    if (e.Data == null) return;
+    string line = e.Data.Trim();
+    if (line.Length == 0) return;
+    lock (sync) {
+      if (string.IsNullOrEmpty(lastError)) lastError = line.Length > 220 ? line.Substring(0, 220) : line;
+    }
+  }
+
+  static void OnExit(Process p) {
+    lock (sync) {
+      if (ReferenceEquals(proc, p)) {
+        proc = null;
+        if (string.IsNullOrEmpty(lastError)) {
+          try { lastError = "Game++ helper exited (code " + p.ExitCode + ")"; }
+          catch { lastError = "Game++ helper exited"; }
+        }
+      }
+    }
+  }
+
+  public static double Latest() {
+    lock (sync) {
+      if (double.IsNaN(latest)) return double.NaN;
+      if (DateTime.UtcNow.Ticks - latestTicks > TimeSpan.TicksPerSecond * 6) return double.NaN;
+      return latest;
+    }
+  }
+
+  public static string LastError() {
+    lock (sync) { return lastError ?? ""; }
+  }
+
+  public static bool Running() {
+    lock (sync) {
+      try { return proc != null && !proc.HasExited; }
+      catch { return false; }
+    }
+  }
+
+  public static void Stop() {
+    Process p;
+    lock (sync) {
+      p = proc;
+      proc = null;
+    }
+    if (p == null) return;
+    try { if (!p.HasExited) p.Kill(); } catch { }
+    try { p.WaitForExit(1500); } catch { }
+    try { p.Dispose(); } catch { }
+  }
+}
+'@
+
 try {
   Add-Type -TypeDefinition $pdhCode -Language CSharp -ErrorAction Stop
   Add-Type -TypeDefinition $dxgiCode -Language CSharp -ErrorAction Stop
   Add-Type -TypeDefinition $diskTempCode -Language CSharp -ErrorAction Stop
+  Add-Type -TypeDefinition $spdCode -Language CSharp -ErrorAction Stop
 } catch {
   $msg = ($_.Exception.Message -replace '[\r\n"]', ' ')
   Write-Output ('{"fatal":"compile: ' + $msg + '"}')
@@ -291,6 +435,48 @@ $paths = @(
 )
 $initErr = [SysMonPdh]::Init($keys, $paths)
 if ($initErr) { Add-Diag ("pdh init: " + $initErr) }
+
+# ---- 内存温度数据源：Game++ HardwareAddon (SPD Hub Temperature) ----
+$spdHelper = Join-Path $PSScriptRoot 'memory-temp-helper.cjs'
+$spdExe = $null
+$spdAddon = $null
+try {
+  if ($env:SYSMON_GPP_EXE -and (Test-Path -LiteralPath $env:SYSMON_GPP_EXE)) { $spdExe = [string]$env:SYSMON_GPP_EXE }
+  if ($env:SYSMON_GPP_ADDON -and (Test-Path -LiteralPath $env:SYSMON_GPP_ADDON)) { $spdAddon = [string]$env:SYSMON_GPP_ADDON }
+  if (-not $spdExe) {
+    $gpProc = @(Get-Process -Name GamePP -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-Path -LiteralPath $_.Path) } | Select-Object -First 1)
+    if ($gpProc.Count -gt 0) { $spdExe = [string]$gpProc[0].Path }
+  }
+  if (-not $spdExe) {
+    $candidates = @()
+    if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles 'GamePP\GamePP.exe') }
+    if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'GamePP\GamePP.exe') }
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'GamePP\GamePP.exe') }
+    $candidates += 'E:\GamePP\GamePP.exe'
+    foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { $spdExe = $c; break } }
+  }
+  if (-not $spdAddon -and $env:LOCALAPPDATA) {
+    $appsRoot = Join-Path $env:LOCALAPPDATA 'GamePP\Apps'
+    if (Test-Path -LiteralPath $appsRoot) {
+      $nodes = @(Get-ChildItem -LiteralPath $appsRoot -Recurse -Filter 'HardwareAddon.node' -File -ErrorAction SilentlyContinue)
+      $preferred = @($nodes | Where-Object { $_.FullName -match '\\win32\\Hardware\\HardwareAddon\.node$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+      if ($preferred.Count -gt 0) { $spdAddon = [string]$preferred[0].FullName }
+      else {
+        $fallback = @($nodes | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        if ($fallback.Count -gt 0) { $spdAddon = [string]$fallback[0].FullName }
+      }
+    }
+  }
+  if ($spdExe -and $spdAddon -and (Test-Path -LiteralPath $spdHelper)) {
+    [SysMonSpdHub]::Configure($spdExe, $spdHelper, $spdAddon)
+  } elseif (-not $spdExe) {
+    Add-Diag 'memory temp: GamePP.exe not found'
+  } elseif (-not $spdAddon) {
+    Add-Diag 'memory temp: Game++ SPD addon not found'
+  } else {
+    Add-Diag 'memory temp: helper script missing'
+  }
+} catch { Add-Diag ("memory temp init: " + $_.Exception.Message) }
 
 # ---- 静态硬件信息 ----
 $cpuName = 'CPU'
@@ -415,6 +601,7 @@ $maxTicks = if ($Once) { 1 } else { [int]::MaxValue }
 while ($tick -lt $maxTicks) {
   $collectErr = [SysMonPdh]::Collect()
   if ($collectErr) { Add-Diag ("pdh collect: " + $collectErr) }
+  try { [SysMonSpdHub]::Start() } catch { }
 
   if ($tick % 2 -eq 0) { Update-NvidiaTemps; Update-DiskTemps }
 
@@ -426,6 +613,18 @@ while ($tick -lt $maxTicks) {
     if ($k -gt 200 -and $k -lt 500 -and $k -gt $maxK) { $maxK = $k }
   }
   if ($maxK -gt 0) { $thermalC = [math]::Round($maxK - 273.15, 1) }
+
+  # --- 内存温度（DDR5 SPD Hub Temperature，多根内存条取平均）---
+  $spdTemp = $null
+  try {
+    $spdRaw = [double][SysMonSpdHub]::Latest()
+    if (-not [double]::IsNaN($spdRaw)) {
+      $spdTemp = [math]::Round($spdRaw, 1)
+    } else {
+      $spdErr = [string][SysMonSpdHub]::LastError()
+      if ($spdErr) { Add-Diag ("memory temp: " + $spdErr) }
+    }
+  } catch { }
 
   # --- CPU ---
   $load = [SysMonPdh]::SingleValue('cpuTotal')
@@ -665,7 +864,7 @@ while ($tick -lt $maxTicks) {
       commitUsedBytes = [long]$commitBytes
       commitLimitBytes = [long]$commitLimit
       commitPct = [math]::Round($commitPct, 1)
-      tempC = $thermalC
+      tempC = $spdTemp
     }
     gpus = @($gpuList)
     network = [ordered]@{
@@ -689,3 +888,4 @@ while ($tick -lt $maxTicks) {
   $tick++
   if ($tick -lt $maxTicks) { Start-Sleep -Milliseconds 1000 }
 }
+try { [SysMonSpdHub]::Stop() } catch { }

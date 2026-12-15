@@ -24,7 +24,7 @@
 ### 部件卡片
 
 - **CPU**：每个逻辑处理器独立的 30 秒迷你折线图；核心图上方一行自适应显示 **负载（左）、温度（中）、频率（右）**，卡片较窄时自动改为数值在上、标签在下的三栏对齐布局。出于简洁考虑，不显示总负载折线图、基准频率与逻辑核心数。
-- **内存**：图上方一行以与 CPU 相同的大号数值样式显示 **占用率（左）与温度（右）**；中间是最近 30 秒占用率折线图；下方信息标签显示 **物理内存** 与 **虚拟内存（提交）** 的实时占用/总量。
+- **内存**：图上方一行以与 CPU 相同的大号数值样式显示 **占用率（左）与温度（右）**；温度取自各内存条的 **SPD Hub Temperature** 平均值（通过本机 Game++ 的硬件插件读取，需要 Game++ 已安装并正在运行），读不到时显示 `—` 并在提示中说明原因；中间是最近 30 秒占用率折线图；下方信息标签显示 **物理内存** 与 **虚拟内存（提交）** 的实时占用/总量。
 - **显卡**：每块硬件 GPU 独立成卡，标题为「显卡 N · 型号」。图上方显示 **GPU 负载（左）与温度（右）**，无温度传感器时温度显示 `—`；下方折线图为 30 秒 GPU 负载；最下方只保留 **显存占用**（实时值 / 总量 / 百分比，仅显示一次）。
 - **网络**：30 秒 **下载 / 上传** 双折线图，纵轴随流量动态缩放；图上方只保留上下行速率图例，不再重复显示大号字下载速度；下方显示活动网卡。
 - **硬盘**：每块物理硬盘独立成卡，标题为「硬盘 N · 型号 · 盘符」。显示 30 秒 **读取 / 写入** 双折线图与实时读写图例，下方显示温度（支持时还显示容量、盘符、总线类型）；读写两条曲线使用该硬盘专属的读取色与相隔色位的写入色，区分度更高。
@@ -37,11 +37,12 @@
 - Windows 10 / 11，系统自带 Windows PowerShell 5.1
 - 带 Web GUI 的 DSH（右侧边栏看板需要 DSH 提供右侧边栏能力；没有该能力时仍可使用完整页面）
 - 可选：NVIDIA 显卡驱动自带的 `nvidia-smi`（用于读取 NVIDIA 温度）
+- 可选：**Game++**（用于读取内存条 SPD Hub Temperature；未安装或未运行时内存温度显示 `—`，其他指标不受影响）
 - 本插件没有 npm 运行时依赖，也无需构建；只有开发/CI 的语法检查需要 Node.js ≥ 22
 
 ### 安装到 DSH
 
-1. 克隆或下载本仓库，确保 `package.json`、`cordis.patch.yml`、`index.js`、`collector.ps1`、`client.js` 位于同一目录。
+1. 克隆或下载本仓库，确保 `package.json`、`cordis.patch.yml`、`index.js`、`collector.ps1`、`memory-temp-helper.cjs`、`client.js` 位于同一目录。
 2. 在 DSH 的插件 / Bundle 管理入口选择安装本地 Bundle，将安装目标指向本仓库的根目录（`package.json` 所在目录）。DSH 会读取 `cordis.patch.yml` 并启用 Host 采集器与 Web 客户端。
 3. 确认 **系统监控** 已启用，然后刷新 DSH Web GUI（若未生效请重启 DSH）。
 4. 在左侧边栏点击 **系统监控** 打开完整页面，或在右侧边栏点击「+」选择 **系统监控** 打开侧边看板。
@@ -54,21 +55,25 @@ Host 端会启动一个常驻 PowerShell 子进程（`collector.ps1`），每秒
 
 | 数据 | 来源 |
 | --- | --- |
-| CPU / 内存 / 磁盘 / 网络 / GPU 引擎与显存 | Windows PDH 性能计数器（P/Invoke，低开销） |
+| CPU / 内存占用 / 磁盘 / 网络 / GPU 引擎与显存 | Windows PDH 性能计数器（P/Invoke，低开销） |
 | GPU 名称、LUID 与显存总量 | DXGI（`CreateDXGIFactory1` + `EnumAdapters1`） |
 | NVIDIA 温度 | `nvidia-smi`（每 2 秒）；其他显卡无温度传感器时显示 `—` |
 | CPU 频率 | `% Processor Performance` × 基准频率 |
 | 硬盘型号、盘符与容量 | `Get-PhysicalDisk`；不可用时降级显示 |
 | 硬盘温度 | 向 `\\.\PhysicalDriveN` 发送 `IOCTL_STORAGE_QUERY_PROPERTY`（`StorageDeviceTemperatureProperty`），无需管理员权限；设备不支持时显示 `—` |
-| CPU / 内存温度 | ACPI 热区计数器（`\Thermal Zone Information(*)\Temperature`） |
+| CPU 温度 | ACPI 热区计数器（`\Thermal Zone Information(*)\Temperature`） |
 
-> **关于温度的说明**：CPU 与内存卡片显示的是整机 ACPI 热区温度，并非独立的 CPU 封装传感器或内存条温度传感器（一般笔记本内存条没有独立温度传感器）。不同设备的传感器支持程度不同，读到 `—` 表示当前设备/驱动未提供该读数，并非故障。
+| 内存温度 | Game++ 自带的 `HardwareAddon.node`（HWiNFO 内核）读取各内存条 `SPD Hub Temperature` 后取平均值；由 `memory-temp-helper.cjs` 通过 `GamePP.exe`（`ELECTRON_RUN_AS_NODE=1`）只读采集 |
+
+> **关于温度的说明**：
+> - **内存温度**是真实的内存条传感器读数：从 Game++ 的硬件数据中筛选内存条分组（`DIMM`）里的 `SPD Hub Temperature`，多根内存条取平均。需要本机安装并运行 Game++；这类传感器常见于 DDR5 内存条，DDR4 或部分机型可能没有该传感器。读不到时显示 `—`，不会再用 CPU/热区温度冒充。助手进程会在采集器退出后自动结束，采集器异常退出时也会在约 1 秒内自行退出。
+> - **CPU 温度**来自整机 ACPI 热区计数器，并非独立的 CPU 封装传感器；不同设备暴露的热区不同，读到 `—` 表示当前设备/驱动未提供该读数，并非故障。
 
 ## 隐私与权限
 
 - 仅在本机采集数据，通过本机 DSH 路由提供给本机页面；不会向任何外部服务器发送数据。
-- 不需要管理员权限。采集器只读取性能计数器、系统热区、DXGI 适配器信息与物理磁盘温度；`Get-PhysicalDisk` 在某些受限环境下可能不可用，此时对应硬盘仅缺少型号/容量等附加信息，不影响图表与温度。
-- 启动时会拉起一个常驻 PowerShell 子进程，退出时自动结束；异常退出后会自动重启（3 秒退避）。
+- 不需要管理员权限。采集器只读取性能计数器、系统热区、DXGI 适配器信息、物理磁盘温度与 Game++ 提供的传感器读数；`Get-PhysicalDisk` 在某些受限环境下可能不可用，此时对应硬盘仅缺少型号/容量等附加信息，不影响图表与温度。
+- 启动时会拉起一个常驻 PowerShell 子进程；检测到 Game++ 时还会拉起一个只读的 Game++ 硬件助手进程（`GamePP.exe` 以 Node 模式运行 `memory-temp-helper.cjs`，约 50 MB 内存），两者都会在采集器退出时自动结束。PowerShell 采集器异常退出后会自动重启（3 秒退避）。
 
 ## 项目结构
 
@@ -83,6 +88,7 @@ system-monitor/
 ├─ cordis.patch.yml           # 向 DSH 注册 Host/Client 插件
 ├─ index.js                   # Host 插件：采集子进程管理与同源 HTTP 路由
 ├─ collector.ps1              # PowerShell 采集器（UTF-8 with BOM）
+├─ memory-temp-helper.cjs     # 内存温度助手：通过 Game++ 硬件插件读取 SPD Hub Temperature
 ├─ client.js                  # Client 插件：页面、图表、下拉菜单与右侧边栏集成
 ├─ icon.svg                   # 插件图标
 └─ locale/
@@ -112,7 +118,8 @@ system-monitor/
 
 - 仅支持 Windows；依赖 Windows PowerShell 5.1、PDH 与 DXGI。
 - 温度取决于设备传感器：NVIDIA 独显温度来自 `nvidia-smi`；AMD / Intel 显卡、部分硬盘或虚拟机可能无法读取温度而显示 `—`。
-- CPU 与内存温度共用整机 ACPI 热区读数，不代表单独的封装或内存条传感器。
+- 内存温度依赖 Game++ 的 SPD Hub Temperature 传感器数据：需要 Game++ 已安装并正在运行，且内存条支持该传感器（常见于 DDR5）；不满足时内存温度显示 `—`。`SYSMON_GPP_EXE` / `SYSMON_GPP_ADDON` 环境变量可手动指定 GamePP.exe 与 HardwareAddon.node 路径（自动查找失败时使用）。
+- CPU 温度来自整机 ACPI 热区读数，不代表单独的 CPU 封装传感器。
 - 网络速率按活动网卡汇总，不区分单个连接或进程。
 
 ## 许可证
